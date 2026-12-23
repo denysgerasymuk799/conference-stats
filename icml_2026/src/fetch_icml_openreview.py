@@ -29,8 +29,17 @@ Two public sources are merged on the OpenReview forum id
 Paper Type ("Benchmark" / "Evaluation" / "Other") is assigned offline by
 classify_paper_type.py from the title and abstract.
 
+Earlier years
+-------------
+* 2023–2025 use the same two sources.  The 2023–2024 program events carry no
+  OpenReview link, so they are joined on the OpenReview submission number
+  (`sourceid` ↔ note `number`), falling back to the normalised title.
+* ICML 2022 was reviewed on CMT, not OpenReview, so its rows come from the
+  icml.cc program alone (title, authors, abstract, subject areas, schedule);
+  OpenReview columns stay blank.
+
 Usage:
-    python icml_2026/src/fetch_icml_openreview.py [year] [--refresh]
+    python icml_2026/src/fetch_icml_openreview.py [year ...] [--refresh]
 """
 
 import json
@@ -64,7 +73,10 @@ CONFERENCE_TZ = {
     2026: ("Asia/Seoul", "KST"),        # COEX, Seoul, South Korea
     2025: ("America/Vancouver", "PDT"),  # Vancouver, Canada
     2024: ("Europe/Vienna", "CEST"),     # Vienna, Austria
+    2023: ("Pacific/Honolulu", "HST"),   # Honolulu, Hawaii
+    2022: ("America/New_York", "EDT"),   # Baltimore, Maryland
 }
+CMT_YEARS = {2022}      # reviewed on CMT: no OpenReview group
 
 # Stop-words swept through OpenReview search.  Ordered most- to least-frequent;
 # the sweep exits early once new terms stop adding papers.
@@ -242,25 +254,48 @@ def fetch_program(year: int) -> list:
 _PRESENTATION_RANK = {"Oral": 3, "Spotlight": 2, "Poster": 1}
 
 
-def _index_program(events: list, year: int) -> dict:
+def _norm_title(title: str) -> str:
+    return re.sub(r"[^a-z0-9]+", " ", (title or "").lower()).strip()
+
+
+def _link_forum_id(event: dict) -> str | None:
+    """OpenReview forum id from `paper_url` or an `eventmedia` link, if real."""
+    urls = [str(event.get("paper_url") or "")]
+    media = event.get("eventmedia") or []
+    if isinstance(media, list):
+        urls += [str((m or {}).get("uri") or "") for m in media]
+    for url in urls:
+        match = _FORUM_ID.search(url) if "openreview.net/forum" in url else None
+        if match and len(match.group(1)) <= 14:      # skip placeholder ids
+            return match.group(1)
+    return None
+
+
+def _index_program(events: list, year: int, notes: dict | None = None) -> dict:
     """
     Group program events by OpenReview forum id.
 
     Spotlight and oral papers get a talk event *in addition to* their poster
     event, so each paper keeps its best presentation type plus the poster
-    event's placement and timing.
+    event's placement and timing.  Events are linked to OpenReview by their
+    link (2025+), else the submission number (`sourceid`), else the title.
     """
     index: dict[str, dict] = {}
     group_url = f"ICML.cc/{year}/Conference"
+    notes = notes or {}
+    by_number = {str(n.get("number")): fid for fid, n in notes.items() if n.get("number")}
+    by_title = {_norm_title(str(_value(n["content"], "title"))): fid for fid, n in notes.items()}
 
     for event in events:
         if not (event.get("sourceurl") or "").endswith(group_url):
             continue    # co-located TMLR / JMLR / position-paper talks
-        match = _FORUM_ID.search(event.get("paper_url") or "")
-        if not match:
+        forum_id = (_link_forum_id(event)
+                    or by_number.get(str(event.get("sourceid") or ""))
+                    or by_title.get(_norm_title(event.get("name") or "")))
+        if not forum_id:
             continue
 
-        entry = index.setdefault(match.group(1), {"poster": None, "best": None})
+        entry = index.setdefault(forum_id, {"poster": None, "best": None})
         kind = event.get("eventtype")
         if kind == "Poster" and entry["poster"] is None:
             entry["poster"] = event
@@ -269,6 +304,24 @@ def _index_program(events: list, year: int) -> dict:
                 best.get("eventtype"), 0):
             entry["best"] = event
 
+    return index
+
+
+def _index_program_by_title(events: list) -> dict:
+    """CMT years: no OpenReview, so each program paper is keyed by its title."""
+    index: dict[str, dict] = {}
+    for event in events:
+        if event.get("eventtype") not in _PRESENTATION_RANK:
+            continue
+        entry = index.setdefault(_norm_title(event.get("name") or ""),
+                                 {"poster": None, "best": None})
+        kind = event.get("eventtype")
+        if kind == "Poster" and entry["poster"] is None:
+            entry["poster"] = event
+        best = entry["best"]
+        if best is None or _PRESENTATION_RANK.get(kind, 0) > _PRESENTATION_RANK.get(
+                best.get("eventtype"), 0):
+            entry["best"] = event
     return index
 
 
@@ -330,8 +383,8 @@ def build_rows(notes: dict, index: dict, year: int) -> pd.DataFrame:
     for forum_id, note in sorted(notes.items()):
         content = note["content"]
         venue = str(_value(content, "venue"))
-        if not venue.startswith(f"ICML {year} "):
-            continue        # "Submitted to ICML 2026" — public but not accepted
+        if not venue.startswith(f"ICML {year} ") or "retracted" in venue.lower():
+            continue        # "Submitted to ICML 2026" / "ICML 2025 Retracted by Authors"
 
         entry = index.get(forum_id, {})
         best = entry.get("best")
@@ -345,8 +398,10 @@ def build_rows(notes: dict, index: dict, year: int) -> pd.DataFrame:
             institutions += [""] * (len(authors) - len(institutions))
 
         # The author-declared primary area from OpenReview is authoritative; the
-        # icml.cc "topic" field often carries a different, program-assigned area.
+        # icml.cc "topic" field often carries a different, program-assigned area,
+        # kept in its own column.
         primary_area = _prettify_area(str(_value(content, "primary_area")))
+        topic = _program_topic(best) or _program_topic(poster)
         keywords = "; ".join(str(k) for k in _value(content, "keywords", []) or [])
         title = _clean(str(_value(content, "title")))
         abstract = _clean(str(_value(content, "abstract")))
@@ -361,7 +416,7 @@ def build_rows(notes: dict, index: dict, year: int) -> pd.DataFrame:
 
         virtual = ((poster or {}).get("virtualsite_url")
                    or (best or {}).get("virtualsite_url") or "")
-        spotlight = venue.endswith("spotlight")
+        spotlight = "spotlight" in venue.lower()   # "Spotlight" (2024), "spotlightposter" (2025)
 
         rows.append({
             "Decision":         (best or {}).get("eventtype") or "Poster",
@@ -372,6 +427,7 @@ def build_rows(notes: dict, index: dict, year: int) -> pd.DataFrame:
             "Abstract":         abstract,
             "Primary Area":     _clean(str(primary_area)),
             "Keywords":         _clean(keywords),
+            "Topic":            topic,
             "Paper Type":       classify_paper_type(title, abstract, primary_area, keywords),
             f"Date ({tz_abbr})":  date,
             f"Start ({tz_abbr})": start,
@@ -389,10 +445,58 @@ def build_rows(notes: dict, index: dict, year: int) -> pd.DataFrame:
     return pd.DataFrame(rows, columns=columns)
 
 
+def _program_topic(event: dict | None) -> str:
+    topic = (event or {}).get("topic")
+    return "" if topic in (None, "None") else _clean(str(topic))
+
+
+def build_rows_from_program(index: dict, year: int) -> pd.DataFrame:
+    """Rows for CMT years, built from the icml.cc program alone."""
+    tz_name, tz_abbr = CONFERENCE_TZ.get(year, ("UTC", "UTC"))
+    tz = ZoneInfo(tz_name)
+    rows = []
+    for entry in index.values():
+        best, poster = entry["best"], entry["poster"] or entry["best"]
+        if entry["poster"] is None:
+            continue        # every accepted paper has a poster; talks alone are not papers
+        authors = best.get("authors") or poster.get("authors") or []
+        names = [str(a.get("fullname") or "") for a in authors]
+        institutions = [str(a.get("institution") or "") for a in authors]
+        areas = best.get("keywords") or poster.get("keywords") or []
+        areas = "; ".join(str(a) for a in areas) if isinstance(areas, list) else ""
+        title = _clean(str(poster.get("name") or ""))
+        abstract = _clean(str(poster.get("abstract") or ""))
+        date, start, end = _local_times(poster, tz)
+        room = poster.get("room_name") or ""
+        position = poster.get("poster_position") or ""
+        virtual = poster.get("virtualsite_url") or ""
+        rows.append({
+            "Decision":         best.get("eventtype") or "Poster",
+            "Spotlight":        "Yes" if best.get("eventtype") in ("Spotlight", "Oral") else "No",
+            "Title":            title,
+            "Authors":          "; ".join(names),
+            "Institutions":     "; ".join(institutions),
+            "Abstract":         abstract,
+            "Primary Area":     "",
+            "Keywords":         "",
+            "Topic":            _clean(areas),
+            "Paper Type":       classify_paper_type(title, abstract, areas, ""),
+            f"Date ({tz_abbr})":  date,
+            f"Start ({tz_abbr})": start,
+            f"End ({tz_abbr})":   end,
+            "Location":         " ".join(p for p in (room, position) if p),
+            "Poster #":         position,
+            "Session":          poster.get("session") or "",
+            "OpenReview URL":   "",
+            "Virtual Site URL": f"https://icml.cc{virtual}" if virtual else "",
+        })
+    return pd.DataFrame(rows, columns=_columns(tz_abbr)).sort_values("Title", ignore_index=True)
+
+
 def _columns(tz_abbr: str) -> list:
     return [
         "Decision", "Spotlight", "Title", "Authors", "Institutions", "Abstract",
-        "Primary Area", "Keywords", "Paper Type",
+        "Primary Area", "Keywords", "Topic", "Paper Type",
         f"Date ({tz_abbr})", f"Start ({tz_abbr})", f"End ({tz_abbr})",
         "Location", "Poster #", "Session",
         "OpenReview URL", "Virtual Site URL",
@@ -422,31 +526,43 @@ def summarise(df: pd.DataFrame):
     print(f"  Papers with no institutions   {missing}")
 
 
-def main():
-    args = [a for a in sys.argv[1:] if not a.startswith("-")]
-    refresh = "--refresh" in sys.argv
-    year = int(args[0]) if args else 2026
-
+def run(year: int, refresh: bool):
     print(f"\n{'=' * 60}\n  ICML {year}\n{'=' * 60}")
 
-    print("\nOpenReview (titles, abstracts, areas, keywords, venue)")
-    notes = _cached(f"openreview_{year}.json", refresh,
-                    lambda: fetch_openreview_notes(year))
-    print(f"  {len(notes)} public notes in ICML.cc/{year}/Conference")
+    if year in CMT_YEARS:
+        print(f"\nICML {year} was reviewed on CMT — using the icml.cc program only")
+        events = _cached(f"program_{year}.json", refresh, lambda: fetch_program(year))
+        index = _index_program_by_title(events)
+        df = build_rows_from_program(index, year)
+    else:
+        print("\nOpenReview (titles, abstracts, areas, keywords, venue)")
+        notes = _cached(f"openreview_{year}.json", refresh,
+                        lambda: fetch_openreview_notes(year))
+        print(f"  {len(notes)} public notes in ICML.cc/{year}/Conference")
 
-    print("\nicml.cc program (institutions, schedule, presentation type)")
-    events = _cached(f"program_{year}.json", refresh, lambda: fetch_program(year))
-    index = _index_program(events, year)
-    print(f"  {len(events)} events → {len(index)} conference-track papers")
+        print("\nicml.cc program (institutions, schedule, presentation type)")
+        events = _cached(f"program_{year}.json", refresh, lambda: fetch_program(year))
+        index = _index_program(events, year, notes)
+        print(f"  {len(events)} events → {len(index)} conference-track papers")
 
-    print("\nMerging")
-    df = build_rows(notes, index, year)
+        print("\nMerging")
+        df = build_rows(notes, index, year)
+        accepted_ids = set(df["OpenReview URL"].str.split("id=").str[-1])
+        print(f"  accepted papers with no program event: {len(accepted_ids - set(index))}; "
+              f"program papers not accepted on OpenReview: {len(set(index) - accepted_ids)}")
+
     if df.empty:
         print("  ERROR: no accepted papers found")
         sys.exit(1)
-
     save(year, df)
     summarise(df)
+
+
+def main():
+    years = [int(a) for a in sys.argv[1:] if not a.startswith("-")] or [2026]
+    refresh = "--refresh" in sys.argv
+    for year in years:
+        run(year, refresh)
 
 
 if __name__ == "__main__":
