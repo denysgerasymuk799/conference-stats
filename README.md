@@ -9,6 +9,21 @@ Every chart is built from public paper metadata (titles, abstracts, keywords, su
 | `iclr_2026/` | ICLR 2022–2026 data + charts |
 | `icml_2026/` | ICML 2022–2026 data (institutions, schedule, paper type) + charts |
 | `neurips_2026/` | NeurIPS 2022–2026 data + charts |
+| `combined_2026/` | ICLR + ICML + NeurIPS together: AI-safety topic taxonomy + charts |
+
+---
+
+## All three conferences (ICLR + ICML + NeurIPS)
+
+Accepted main-track papers at all three venues, classified on **title + abstract** with one rule-set for every venue and year (`combined_2026/src/taxonomy.py`). A topic counts when its terms appear in the title or at least twice in the abstract, so passing mentions are not counted. Checked against blind labels on ~1,100 papers (including a 447-paper holdout the rules were never tuned on): about 94% of the papers counted as AI safety are safety-relevant, and healthcare matches are about 85% precise.
+
+![AI safety topics 2026](combined_2026/plots/trending_topics_ai_safety.png)
+
+![Accepted papers 2022–2026](combined_2026/plots/number_of_papers.png)
+
+```bash
+python combined_2026/src/generate_plot.py all   # also writes combined_2026/data/AI_Safety_Papers_2026.xlsx (each paper + its topics)
+```
 
 ---
 
