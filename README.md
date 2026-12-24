@@ -15,7 +15,7 @@ Every chart is built from public paper metadata (titles, abstracts, keywords, su
 
 ## All three conferences (ICLR + ICML + NeurIPS)
 
-Accepted main-track papers at all three venues, classified on **title + abstract** with one rule-set for every venue and year (`combined_2026/src/taxonomy.py`). A topic counts when its terms appear in the title or at least twice in the abstract, so passing mentions are not counted. Checked against blind labels on ~1,100 papers (including a 447-paper holdout the rules were never tuned on): about 94% of the papers counted as AI safety are safety-relevant, and healthcare matches are about 85% precise.
+Accepted main-track papers at all three venues, classified on **title + abstract** with one rule-set for every venue and year (`combined_2026/src/taxonomy.py`). A topic counts when its terms appear in the title or at least twice in the abstract, so passing mentions are not counted. Checked against blind labels on ~1,100 papers (including a 447-paper holdout the rules were never tuned on): about 94% of the papers counted under the 19 safety topics are safety-relevant, and healthcare matches are about 85% precise. **Evaluation & Auditing** also counts benchmark, audit and evaluation papers that are not about safety, but not papers proposing new methods (88% precise on a fresh 330-paper holdout).
 
 ![AI safety topics 2026](combined_2026/plots/trending_topics_ai_safety.png)
 

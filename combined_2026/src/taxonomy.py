@@ -165,7 +165,7 @@ SAFETY_TOPICS = {
         r"(?:content|data) provenance", r"(?:model|llm) fingerprint\w*", r"copyright\w*",
     ]),
     # Evaluating and auditing AI systems for safety, risks and dangerous capabilities.
-    "Safety Evaluation & Auditing": dict(
+    "Evaluation & Auditing": dict(
         terms=[
             r"safety (?:benchmarks?|evaluations?|evals?|assessments?|testing|risks?)",
             r"(?:ai|llm|model|alignment|safety|behaviou?ral|black-box) audit\w*",
@@ -281,10 +281,10 @@ _EVAL_TITLE = re.compile(r"bench\b|bench:|\bbenchmark\w*|\bevaluat\w*|\bevals?\b
 _AGENT = re.compile(r"\bagent\w*|\bmcp\b|tool[- ](?:use|using|calling|integrated)|multi-agent")
 _LLM = re.compile(_LLM_CONTEXT)
 _NOT_DERIVED = {"Uncertainty & Calibration", "Distribution Shift & OOD Robustness", "Explainability (XAI)",
-                "Safety Evaluation & Auditing", "Agent Safety & Security", "Alignment & Preference Learning",
+                "Evaluation & Auditing", "Agent Safety & Security", "Alignment & Preference Learning",
                 "Fairness & Bias", "Safe RL & Safe Control", "Verification & Certification"}
 _AGENT_BASE = {"Jailbreaks & Red-Teaming", "Safety Training & Guardrails", "Backdoors & Data Poisoning", "Privacy",
-               "Adversarial Robustness", "Safety Evaluation & Auditing"}
+               "Adversarial Robustness", "Evaluation & Auditing"}
 
 
 def safety_topics(title: str, abstract: str) -> list[str]:
@@ -293,8 +293,8 @@ def safety_topics(title: str, abstract: str) -> list[str]:
         if _hit(c, title, abstract, tuple(found)):
             found.append(name)
     base = [t for t in found if t not in _NOT_DERIVED]
-    if base and "Safety Evaluation & Auditing" not in found and _EVAL_TITLE.search(title):
-        found.append("Safety Evaluation & Auditing")
+    if base and "Evaluation & Auditing" not in found and _EVAL_TITLE.search(title):
+        found.append("Evaluation & Auditing")
     if (set(found) & _AGENT_BASE and "Agent Safety & Security" not in found and _LLM.search(title + " " + abstract)
             and (_AGENT.search(title) or len(_AGENT.findall(abstract)) >= ABSTRACT_MIN_HITS + 1)):
         found.append("Agent Safety & Security")
@@ -307,3 +307,46 @@ def safety_marker(title: str, abstract: str) -> bool:
 
 def is_healthcare(title: str, abstract: str) -> bool:
     return _hit(_HEALTH, title, abstract)
+
+
+# ---------------------------------------------------------------------------
+# Evaluation & Auditing papers (safety-related or not)
+# ---------------------------------------------------------------------------
+# Papers whose main contribution is an evaluation: a benchmark, an evaluation
+# dataset / method / metric, an audit, or a systematic evaluation of AI models.
+# Papers proposing a new model, algorithm or training method are not counted,
+# even when they also release a benchmark. `archetype` is the ICLR classifier's
+# label for the abstract (New Method / Empirical Study / Theory / Benchmark / Other).
+_AI_OBJ = re.compile(r"\b(?:llms?|language models?|vlms?|mllms?|lmms?|lvlms?|models?|agents?|agentic|ai|chatbots?|assistants?"
+                     r"|transformers?|neural networks?|generative|foundation|reasoners?|judges?|detectors?|classifiers?"
+                     r"|embeddings?|retrievers?|rag|machine learning|deep learning|reasoning)\b")
+_EXCLUDE_T = re.compile(r"quality assessment|off-policy evaluation|\bpolicy evaluation|a/b test\w*|hypothesis test\w*|treatment effects?"
+                        r"|\bmeasurements?\b|measure theory|evaluation function")
+_BENCH_T = re.compile(r"bench\b|bench:|bench-|\bbenchmark\w*|\barena\b|leaderboard|\b(?!retrieval\b|upheaval\b|medieval\b)\w*eval\b|\bevals\b")
+_STRONG_T = re.compile(r"^(?:evaluating|benchmarking|measuring|auditing|assessing|stress[- ]testing)\b"
+                       r"|:\s*(?:evaluating|benchmarking|measuring|auditing|assessing|stress[- ]testing)\b"
+                       r"|^(?:an? |the )?(?:[\w-]+ ){0,3}?(?:evaluation|benchmark|audit)s? of ")
+_NOUN_T = re.compile(r":\s*(?:an? |the )?(?:[\w-]+ ){0,4}?(?:evaluation|benchmark|audit|testbed|test suite)s?\b(?! paradigms?)"
+                     r"|\b(?:evaluation|audit)s? of (?:\w+ ){0,3}?(?:llms?|language models?|vlms?|mllms?|models|agents|ai)\b")
+_EVAL_WORD_T = re.compile(r"\bevaluat(?:e|es|ing|ion|ions)\b|\baudit(?:s|ing)?\b|\bmeasuring\b|stress[- ]test\w*|\bassess(?:es|ing|ment)?\b")
+_QUESTION_T = re.compile(r"^(?:[^:?]*: )?(?:can|do|does|are|is|how (?:well|far|good|much|reliable|robust))\b[^?]{0,40}?"
+                         r"\b(?:llms?|language models?|vlms?|mllms?|lmms?|agents?|ai|chatbots?|reasoning models?|foundation models?)\b[^?]*\?")
+_ABS_BENCH = re.compile(r"we (?:introduce|present|propose|release|construct|curate|build|develop)\w* (?:\w+\W+){0,6}?"
+                        r"(?:benchmark|evaluation suite|evaluation framework|test suite|testbed)")
+
+
+def is_evaluation(title: str, abstract: str, archetype: str) -> bool:
+    if _EXCLUDE_T.search(title):
+        return False
+    if _BENCH_T.search(title):
+        return True
+    ai = _AI_OBJ.search(title + " " + abstract)
+    if _STRONG_T.search(title) and ai:
+        return True
+    empirical = archetype in ("Empirical Study", "Benchmark / Dataset")
+    if empirical and ai and _NOUN_T.search(title):
+        return True
+    if empirical and _AI_OBJ.search(title) and (_EVAL_WORD_T.search(title) or _QUESTION_T.search(title)):
+        return True
+    return (archetype == "Benchmark / Dataset" and bool(_ABS_BENCH.search(abstract))
+            and len(re.findall(r"\bbenchmark", abstract)) >= 3)

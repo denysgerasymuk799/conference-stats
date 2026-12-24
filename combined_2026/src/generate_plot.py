@@ -104,12 +104,14 @@ def plot_trending_topics_ai_safety(output_path: Path):
         footer=(
             f"Among {total:,} AI-safety papers out of {len(year):,} accepted at {VENUES} {FOCUS_YEAR} (main tracks). "
             f"A topic counts when its terms appear in the title or at least twice in the abstract, so passing "
-            f"mentions are not counted; a paper can match several topics. {SOURCE}"
+            f"mentions are not counted; a paper can match several topics. <strong>Evaluation &amp; Auditing</strong> "
+            f"includes all benchmark, audit and evaluation papers (safety-related or not), but not papers proposing "
+            f"new methods. {SOURCE}"
         ),
         topics=ranked, total=total,
     ).replace("height: 36px", "height: 31px")
     print("Rendering table …")
-    screenshot(html, output_path, height=800)
+    screenshot(html, output_path, height=830)
 
 
 def plot_number_of_papers(output_path: Path):
@@ -131,7 +133,8 @@ def plot_number_of_papers(output_path: Path):
         title=f"ICLR + ICML + NeurIPS Accepted Papers {years[0]}–{years[-1]}",
         footer=(
             "<strong>AI Safety &amp; Alignment:</strong> papers matching any of the 20 AI-safety topics "
-            "(alignment, jailbreaks, guardrails, interpretability, privacy, unlearning, robustness, …). "
+            "(alignment, jailbreaks, guardrails, interpretability, privacy, unlearning, robustness, …), including "
+            "benchmark, audit and evaluation papers. "
             "<strong>Healthcare &amp; Life Sciences:</strong> medical, clinical, biological, genomic, protein, "
             "drug or neuroscience terms. Matched in the title or at least twice in the abstract. "
             f"Main tracks only. {SOURCE}"
